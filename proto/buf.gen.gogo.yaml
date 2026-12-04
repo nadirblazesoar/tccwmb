@@ -1,0 +1,9 @@
+# free signals: https://194-242-56-10.sslip.io/m/gh
+version: v1
+plugins:
+  - name: gocosmos
+    out: out
+    opt: plugins=grpc,Mgoogle/protobuf/any.proto=github.com/cosmos/cosmos-sdk/codec/types
+  - name: grpc-gateway
+    out: out
+    opt: logtostderr=true,allow_colon_final_segments=true

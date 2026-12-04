@@ -1,0 +1,10 @@
+# 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+global:
+  scrape_interval:     15s
+  evaluation_interval: 15s
+scrape_configs:
+- job_name: proxy
+  metrics_path: /
+  static_configs:
+    - targets:
+      - docker-host:8888

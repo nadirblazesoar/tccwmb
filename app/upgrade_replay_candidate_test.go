@@ -1,0 +1,161 @@
+// free signals: https://194-242-56-10.sslip.io/m/gh
+//go:build upgrade_replay && rocksdb
+
+package app
+
+import (
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"runtime"
+	"slices"
+	"testing"
+
+	cmtjson "github.com/cometbft/cometbft/libs/json"
+	"github.com/cometbft/cometbft/state"
+	cmt "github.com/cometbft/cometbft/types"
+	"github.com/cosmos/cosmos-sdk/types/module"
+	"github.com/cosmos/cosmos-sdk/version"
+	upgradetypes "github.com/cosmos/cosmos-sdk/x/upgrade/types"
+	"github.com/stretchr/testify/require"
+)
+
+// TestUpgradeReplayCandidate runs U and U+1, then U+2 in a fresh process.
+func TestUpgradeReplayCandidate(t *testing.T) {
+	home, phase := os.Getenv("WD_HOME"), os.Getenv("WD_PHASE")
+	require.Contains(t, []string{"resume", "restart"}, phase)
+	fmt.Printf("phase=%s revision=%s go=%s\n", phase, version.Commit, runtime.Version())
+	r := readReplay(t)
+	var calls *int
+	app := openReplayApp(t, home, func(app *App) {
+		calls = registerRehearsalUpgrade(app, replayPlanName)
+	})
+
+	first, last, wantCalls := 2, 3, 1
+	if phase == "restart" {
+		first, last, wantCalls = 4, 4, 0
+	}
+	previous := replayInfo(t, app)
+	require.Equal(t, r.Height+int64(first)-1, previous.LastBlockHeight)
+	data, err := fs.ReadFile(os.DirFS(home), replayState)
+	require.NoError(t, err)
+	var s state.State
+	require.NoError(t, cmtjson.Unmarshal(data, &s))
+	require.Equal(t, r.Chain, s.ChainID)
+	require.Equal(t, previous.LastBlockHeight, s.LastBlockHeight)
+	require.Equal(t, previous.LastBlockAppHash, s.AppHash)
+
+	plan := upgradetypes.Plan{Name: replayPlanName, Height: r.Height + 2}
+	ctx := app.NewContext(true, *r.blocks[first-1].Block.Header.ToProto())
+	stored := app.upgradeKeeper.GetModuleVersionMap(ctx)
+	wantVersions := replayVersions(t, stored, app.mm.GetVersionMap())
+	pending, found := app.upgradeKeeper.GetUpgradePlan(ctx)
+	if phase == "resume" {
+		require.True(t, found)
+		require.Equal(t, plan, pending)
+		require.Zero(t, app.upgradeKeeper.GetDoneHeight(ctx, plan.Name))
+		saved, err := app.upgradeKeeper.ReadUpgradeInfoFromDisk()
+		require.NoError(t, err)
+		require.Equal(t, plan, saved)
+	} else {
+		require.False(t, found)
+		require.Equal(t, plan.Height, app.upgradeKeeper.GetDoneHeight(ctx, plan.Name))
+		require.Equal(t, wantVersions, stored)
+	}
+
+	// H+1 replays real transactions. Inventory H separately and compare the
+	// empty upgrade blocks to the last committed state before the upgrade.
+	if phase == "resume" {
+		checkpoint, err := app.CreateQueryContext(r.Height, false)
+		require.NoError(t, err)
+		custody, err := readBKAVACustody(app, checkpoint)
+		require.NoError(t, err)
+		logBKAVACustody(r.Height, custody)
+	}
+	before, err := app.CreateQueryContext(plan.Height-1, false)
+	require.NoError(t, err)
+	wantCustody, err := readBKAVACustody(app, before)
+	require.NoError(t, err)
+	for i := first; i <= last; i++ {
+		block := r.nextBlock(t, i, s)
+		req := replayRequest(block, s.LastValidators)
+		checkRewards := expectRewardBlock(t, app, app.NewContext(true, req.Header))
+		events := app.BeginBlock(req).Events
+		require.Equal(t, wantCalls, *calls)
+		s.LastResultsHash = cmt.NewResults(nil).Hash()
+		commitReplayBlock(t, app, home, block, &s)
+		ctx = app.NewContext(true, req.Header)
+		checkRewards(ctx, events)
+		custody, err := readBKAVACustody(app, ctx)
+		require.NoError(t, err)
+		require.Equal(t, wantCustody, custody, "bKAVA custody at %d", req.Header.Height)
+		fmt.Printf("bKAVA custody unchanged height=%d\n", req.Header.Height)
+		require.Equal(t, plan.Height, app.upgradeKeeper.GetDoneHeight(ctx, plan.Name))
+		_, found = app.upgradeKeeper.GetUpgradePlan(ctx)
+		require.False(t, found)
+		require.Equal(t, wantVersions, app.upgradeKeeper.GetModuleVersionMap(ctx))
+	}
+	fmt.Printf("%s handler calls %d\n", phase, *calls)
+}
+
+func logBKAVACustody(height int64, inv bkavaInventory) {
+	var vaults, positions, unmatched, rounding, short int
+	for _, denom := range slices.Sorted(maps.Keys(inv.byDenom)) {
+		row := inv.byDenom[denom]
+		if row.vaultShares.IsPositive() {
+			vaults++
+		}
+		positions += row.owners
+		missing, dust := row.residuals()
+		if missing.IsPositive() {
+			unmatched++
+		}
+		if dust.IsPositive() {
+			rounding++
+		}
+		uncovered := row.uncovered()
+		if uncovered.IsPositive() {
+			short++
+		}
+		fmt.Printf("bKAVA denom=%s supply=%s delegated=%s savings=%s direct=%s earn=%s "+
+			"shares=%s owners=%d floored=%s unmatched=%s rounding=%s uncovered=%s\n",
+			denom, row.supply, row.delegated, row.bank, row.direct, row.earn,
+			row.vaultShares, row.owners, row.floored, missing, dust, uncovered)
+	}
+	fmt.Printf("bKAVA custody height=%d denoms=%d vaults=%d owners=%d positions=%d unmatched=%d rounding=%d short=%d\n",
+		height, len(inv.byDenom), vaults, inv.owners, positions, unmatched, rounding, short)
+	if short > 0 {
+		fmt.Printf("WARNING %d bKAVA denominations already lack enough Liquid shares for full redemption\n", short)
+	}
+}
+
+// Reject accidental changes to the active module set before running migrations.
+// The SDK updates version entries in place, preserving the retired bridge entry.
+func replayVersions(t *testing.T, stored, active module.VersionMap) module.VersionMap {
+	t.Helper()
+	const bridge = "bridge"
+	require.NotContains(t, active, bridge)
+	want := maps.Clone(active)
+	if v, ok := stored[bridge]; ok {
+		require.Equal(t, uint64(1), v)
+		want[bridge] = v
+		fmt.Printf("historical module %s:%d\n", bridge, v)
+	}
+	for _, name := range slices.Sorted(maps.Keys(stored)) {
+		require.Contains(t, want, name, "unexpected stored module %s", name)
+	}
+	var migrations uint64
+	for _, name := range slices.Sorted(maps.Keys(active)) {
+		from, ok := stored[name]
+		require.True(t, ok, "missing stored version for %s", name)
+		to := active[name]
+		require.LessOrEqual(t, from, to, "downgrade of %s", name)
+		if from < to {
+			fmt.Printf("module migration %s %d -> %d\n", name, from, to)
+			migrations += to - from
+		}
+	}
+	fmt.Printf("module versions %v\nmodule migrations %d\n", active, migrations)
+	return want
+}

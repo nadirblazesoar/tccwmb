@@ -1,0 +1,102 @@
+syntax = "proto3";
+package kava.incentive.v1beta1;
+
+import "gogoproto/gogo.proto";
+
+option go_package = "github.com/kava-labs/kava/x/incentive/types";
+
+// Selection records the denomination and multiplier chosen in a historical claim.
+message Selection {
+  option (gogoproto.equal) = false;
+  option (gogoproto.goproto_getters) = false;
+
+  string denom = 1;
+  string multiplier_name = 2;
+}
+
+// MsgClaimUSDXMintingReward decodes historical claims. New claims are disabled.
+message MsgClaimUSDXMintingReward {
+  option (gogoproto.equal) = false;
+  option (gogoproto.goproto_getters) = false;
+
+  string sender = 1;
+  string multiplier_name = 2;
+}
+
+// MsgClaimUSDXMintingRewardResponse decodes historical transaction results.
+message MsgClaimUSDXMintingRewardResponse {}
+
+// MsgClaimHardReward decodes historical claims. New claims are disabled.
+message MsgClaimHardReward {
+  option (gogoproto.equal) = false;
+  option (gogoproto.goproto_getters) = false;
+
+  string sender = 1;
+  repeated Selection denoms_to_claim = 2 [
+    (gogoproto.castrepeated) = "Selections",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// MsgClaimHardRewardResponse decodes historical transaction results.
+message MsgClaimHardRewardResponse {}
+
+// MsgClaimDelegatorReward decodes historical claims. New claims are disabled.
+message MsgClaimDelegatorReward {
+  option (gogoproto.equal) = false;
+  option (gogoproto.goproto_getters) = false;
+
+  string sender = 1;
+  repeated Selection denoms_to_claim = 2 [
+    (gogoproto.castrepeated) = "Selections",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// MsgClaimDelegatorRewardResponse decodes historical transaction results.
+message MsgClaimDelegatorRewardResponse {}
+
+// MsgClaimSwapReward decodes historical claims. New claims are disabled.
+message MsgClaimSwapReward {
+  option (gogoproto.equal) = false;
+  option (gogoproto.goproto_getters) = false;
+
+  string sender = 1;
+  repeated Selection denoms_to_claim = 2 [
+    (gogoproto.castrepeated) = "Selections",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// MsgClaimSwapRewardResponse decodes historical transaction results.
+message MsgClaimSwapRewardResponse {}
+
+// MsgClaimSavingsReward decodes historical claims. New claims are disabled.
+message MsgClaimSavingsReward {
+  option (gogoproto.equal) = false;
+  option (gogoproto.goproto_getters) = false;
+
+  string sender = 1;
+  repeated Selection denoms_to_claim = 2 [
+    (gogoproto.castrepeated) = "Selections",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// MsgClaimSavingsRewardResponse decodes historical transaction results.
+message MsgClaimSavingsRewardResponse {}
+
+// MsgClaimEarnReward decodes historical claims. New claims are disabled.
+message MsgClaimEarnReward {
+  option (gogoproto.equal) = false;
+  option (gogoproto.goproto_getters) = false;
+
+  string sender = 1;
+  repeated Selection denoms_to_claim = 2 [
+    (gogoproto.castrepeated) = "Selections",
+    (gogoproto.nullable) = false
+  ];
+}
+
+// MsgClaimEarnRewardResponse decodes historical transaction results.
+message MsgClaimEarnRewardResponse {}

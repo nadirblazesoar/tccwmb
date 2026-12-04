@@ -1,0 +1,10 @@
+syntax = "proto3";
+package kava.incentive.v1beta1;
+
+option go_package = "github.com/kava-labs/kava/x/incentive/types";
+
+// GenesisState is empty after the retirement of Incentive.
+message GenesisState {
+  reserved 1 to 14;
+  reserved "params", "usdx_reward_state", "hard_supply_reward_state", "hard_borrow_reward_state", "delegator_reward_state", "swap_reward_state", "usdx_minting_claims", "hard_liquidity_provider_claims", "delegator_claims", "swap_claims", "savings_reward_state", "savings_claims", "earn_reward_state", "earn_claims";
+}

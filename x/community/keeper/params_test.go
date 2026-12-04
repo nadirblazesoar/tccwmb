@@ -1,0 +1,72 @@
+// 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+package keeper_test
+
+import (
+	"testing"
+
+	sdkmath "cosmossdk.io/math"
+	tmproto "github.com/cometbft/cometbft/proto/tendermint/types"
+	tmtime "github.com/cometbft/cometbft/types/time"
+	sdk "github.com/cosmos/cosmos-sdk/types"
+	"github.com/stretchr/testify/suite"
+
+	"github.com/kava-labs/kava/app"
+	"github.com/kava-labs/kava/x/community/keeper"
+	"github.com/kava-labs/kava/x/community/types"
+)
+
+// Test suite used for all store tests
+type StoreTestSuite struct {
+	suite.Suite
+
+	App    app.TestApp
+	Ctx    sdk.Context
+	Keeper keeper.Keeper
+}
+
+// The default state used by each test
+func (suite *StoreTestSuite) SetupTest() {
+	app.SetSDKConfig()
+	suite.App = app.NewTestApp()
+	suite.Ctx = suite.App.NewContext(true, tmproto.Header{Height: 1, Time: tmtime.Now()})
+	suite.Keeper = suite.App.GetCommunityKeeper()
+}
+
+func TestStoreTestSuite(t *testing.T) {
+	suite.Run(t, new(StoreTestSuite))
+}
+
+func (suite *StoreTestSuite) TestGetSetParams() {
+	suite.Run("get params returns not found on empty store", func() {
+		_, found := suite.Keeper.GetParams(suite.Ctx)
+		suite.Require().False(found)
+	})
+
+	suite.Run("set params cannot store invalid params", func() {
+		invalid := types.NewParams(sdkmath.LegacyNewDec(-1))
+		suite.Panics(func() {
+			suite.Keeper.SetParams(suite.Ctx, invalid)
+		})
+	})
+
+	suite.Run("get params returns stored params", func() {
+		suite.Keeper.SetParams(suite.Ctx, types.DefaultParams())
+
+		storedParams, found := suite.Keeper.GetParams(suite.Ctx)
+		suite.True(found)
+		suite.Equal(types.DefaultParams(), storedParams)
+	})
+
+	suite.Run("set overwrite previous value", func() {
+		suite.Keeper.SetParams(suite.Ctx, types.DefaultParams())
+
+		params := types.DefaultParams()
+		params.StakingRewardsPerSecond = sdkmath.LegacyNewDec(1000)
+		suite.Keeper.SetParams(suite.Ctx, params)
+
+		storedParams, found := suite.Keeper.GetParams(suite.Ctx)
+		suite.True(found)
+		suite.NotEqual(params, types.DefaultParams())
+		suite.Equal(params, storedParams)
+	})
+}
